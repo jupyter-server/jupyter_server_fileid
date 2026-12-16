@@ -198,6 +198,71 @@ def test_index_already_indexed(any_fid_manager, test_path):
     assert id == any_fid_manager.index(test_path)
 
 
+def _make_racing_connection(real_con, trigger_prefix, on_trigger):
+    class RacingConnection:
+        fired = False
+
+        def execute(self, sql, *args):
+            out = real_con.execute(sql, *args)
+            if sql.startswith(trigger_prefix) and not self.fired:
+                self.fired = True
+                on_trigger()
+            return out
+
+        def __enter__(self):
+            return real_con.__enter__()
+
+        def __exit__(self, *exc):
+            return real_con.__exit__(*exc)
+
+        def __getattr__(self, name):
+            return getattr(real_con, name)
+
+    return RacingConnection()
+
+
+def test_index_concurrent_arbitrary(fid_db_path, jp_root_dir):
+    a = ArbitraryFileIdManager(root_dir=str(jp_root_dir), db_path=fid_db_path)
+    b = ArbitraryFileIdManager(root_dir=str(jp_root_dir), db_path=fid_db_path)
+    real_con = a.con
+    b_ids: list[str] = []
+
+    try:
+        a.con = _make_racing_connection(
+            real_con,
+            "SELECT id FROM Files WHERE path",
+            lambda: b_ids.append(b.index("new.ipynb")),
+        )
+        a_id = a.index("new.ipynb")
+        assert len(b_ids) == 1
+        assert a_id == b_ids[0]
+    finally:
+        a.con = real_con
+        a.con.close()
+        b.con.close()
+
+
+def test_index_concurrent_local(fid_db_path, jp_root_dir, fs_helpers):
+    fs_helpers.touch("new.ipynb")
+    a = LocalFileIdManager(root_dir=str(jp_root_dir), db_path=fid_db_path)
+    b = LocalFileIdManager(root_dir=str(jp_root_dir), db_path=fid_db_path)
+    real_con = a.con
+    b_ids: list[str | None] = []
+
+    try:
+        a.con = _make_racing_connection(
+            real_con,
+            "SELECT id, ino FROM Files WHERE path",
+            lambda: b_ids.append(b.index("new.ipynb")),
+        )
+        a_id = a.index("new.ipynb")
+        assert a_id is not None
+        assert len(b_ids) == 1
+        assert a_id == b_ids[0]
+    finally:
+        a.con = real_con
+
+
 @pytest.mark.skipif(
     sys.version_info < (3, 8) and sys.platform.startswith("win"),
     reason="symbolic links on Windows Python 3.7 not behaving like 3.8+",
