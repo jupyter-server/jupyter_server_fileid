@@ -559,6 +559,66 @@ def test_move_recursive(
     assert get_id_nosync(any_fid_manager, new_path_grandchild) == grandchild_id
 
 
+def test_move_over_oob_deleted_file(arbitrary_fid_manager, fs_helpers):
+    fs_helpers.touch("foo.txt")
+    old_foo_id = arbitrary_fid_manager.index("foo.txt")
+    fs_helpers.delete("foo.txt")
+
+    fs_helpers.touch("bar.txt")
+    bar_id = arbitrary_fid_manager.index("bar.txt")
+    fs_helpers.move("bar.txt", "foo.txt")
+    moved_id = arbitrary_fid_manager.move("bar.txt", "foo.txt")
+
+    assert moved_id == bar_id
+    assert arbitrary_fid_manager.get_id("foo.txt") == bar_id
+    assert arbitrary_fid_manager.get_id("bar.txt") is None
+    assert arbitrary_fid_manager.get_path(bar_id) == "foo.txt"
+    assert arbitrary_fid_manager.get_path(old_foo_id) is None
+
+
+def test_move_dir_over_oob_deleted_dir(arbitrary_fid_manager, fs_helpers):
+    fs_helpers.touch("old_dir", dir=True)
+    fs_helpers.touch(os.path.join("old_dir", "child.txt"))
+    old_dir_id = arbitrary_fid_manager.index("old_dir")
+    old_child_id = arbitrary_fid_manager.index("old_dir/child.txt")
+    fs_helpers.delete("old_dir")
+
+    fs_helpers.touch("new_dir", dir=True)
+    fs_helpers.touch(os.path.join("new_dir", "child.txt"))
+    new_dir_id = arbitrary_fid_manager.index("new_dir")
+    new_child_id = arbitrary_fid_manager.index("new_dir/child.txt")
+    fs_helpers.move("new_dir", "old_dir")
+    moved_id = arbitrary_fid_manager.move("new_dir", "old_dir")
+
+    assert moved_id == new_dir_id
+    assert arbitrary_fid_manager.get_id("old_dir") == new_dir_id
+    assert arbitrary_fid_manager.get_id("old_dir/child.txt") == new_child_id
+    assert arbitrary_fid_manager.get_path(old_dir_id) is None
+    assert arbitrary_fid_manager.get_path(old_child_id) is None
+
+
+def test_move_same_path_arbitrary(arbitrary_fid_manager, fs_helpers):
+    fs_helpers.touch("foo.txt")
+    foo_id = arbitrary_fid_manager.index("foo.txt")
+    assert arbitrary_fid_manager.move("foo.txt", "foo.txt") == foo_id
+    assert arbitrary_fid_manager.get_path(foo_id) == "foo.txt"
+
+
+def test_move_child_over_stale_parent(arbitrary_fid_manager):
+    parent_id = arbitrary_fid_manager.index("parent")
+    sibling_id = arbitrary_fid_manager.index("parent/sibling.txt")
+    child_id = arbitrary_fid_manager.index("parent/child")
+    grandchild_id = arbitrary_fid_manager.index("parent/child/nested.txt")
+
+    moved_id = arbitrary_fid_manager.move("parent/child", "parent")
+
+    assert moved_id == child_id
+    assert arbitrary_fid_manager.get_id("parent") == child_id
+    assert arbitrary_fid_manager.get_id("parent/nested.txt") == grandchild_id
+    assert arbitrary_fid_manager.get_path(parent_id) is None
+    assert arbitrary_fid_manager.get_path(sibling_id) is None
+
+
 def test_copy(any_fid_manager, old_path, new_path, fs_helpers):
     old_id = any_fid_manager.index(old_path)
     fs_helpers.copy(old_path, new_path)

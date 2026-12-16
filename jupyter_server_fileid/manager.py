@@ -379,10 +379,25 @@ class ArbitraryFileIdManager(BaseFileIdManager):
         with self.con:
             old_path = self._normalize_path(old_path)
             new_path = self._normalize_path(new_path)
+            if old_path == new_path:
+                return self._create(new_path)
+
             row = self.con.execute(
                 "SELECT id FROM Files WHERE path = ?", (old_path,)
             ).fetchone()
             id: Optional[str] = row and row[0]
+
+            # Remove any stale record at new_path (e.g., deleted out-of-band)
+            # before updating old_path so UNIQUE(Files.path) is not violated.
+            self.con.execute("DELETE FROM Files WHERE path = ?", (new_path,))
+            if old_path.startswith(new_path + "/"):
+                self.con.execute(
+                    "DELETE FROM Files "
+                    "WHERE path GLOB ? AND path != ? AND path NOT GLOB ?",
+                    (new_path + "/*", old_path, old_path + "/*"),
+                )
+            else:
+                self._delete_recursive(new_path, posixpath)
 
             if id:
                 self.con.execute(
