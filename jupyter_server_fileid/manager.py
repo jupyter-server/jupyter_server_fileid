@@ -354,8 +354,15 @@ class ArbitraryFileIdManager(BaseFileIdManager):
             return existing_id
 
         id = self._uuid()
-        self.con.execute("INSERT INTO Files (id, path) VALUES (?, ?)", (id, path))
-        return id
+        self.con.execute(
+            "INSERT INTO Files (id, path) VALUES (?, ?) ON CONFLICT(path) DO NOTHING",
+            (id, path),
+        )
+        row = self.con.execute(
+            "SELECT id FROM Files WHERE path = ?", (path,)
+        ).fetchone()
+        assert row is not None
+        return str(row[0])
 
     def index(self, path: str) -> str:
         # create new record
@@ -756,7 +763,8 @@ class LocalFileIdManager(BaseFileIdManager):
 
         id = self._uuid()
         self.con.execute(
-            "INSERT INTO Files (id, path, ino, crtime, mtime, is_dir) VALUES (?, ?, ?, ?, ?, ?)",
+            "INSERT INTO Files (id, path, ino, crtime, mtime, is_dir) "
+            "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(ino) DO NOTHING",
             (
                 id,
                 path,
@@ -766,7 +774,11 @@ class LocalFileIdManager(BaseFileIdManager):
                 stat_info.is_dir,
             ),
         )
-        return id
+        row = self.con.execute(
+            "SELECT id FROM Files WHERE ino = ?", (stat_info.ino,)
+        ).fetchone()
+        assert row is not None
+        return str(row[0])
 
     def _update(
         self,
